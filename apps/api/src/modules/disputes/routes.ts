@@ -65,7 +65,7 @@ interface DisputeRow {
   assignee_name?: string | null;
 }
 
-const SELECT = `SELECT d.*, u.full_name AS owner_name, s.full_name AS assignee_name FROM disputes d JOIN users u ON u.id = d.owner_id LEFT JOIN users s ON s.id = d.assigned_to`;
+const SELECT = `SELECT d.*, d.created_at::text AS cursor_ts, u.full_name AS owner_name, s.full_name AS assignee_name FROM disputes d JOIN users u ON u.id = d.owner_id LEFT JOIN users s ON s.id = d.assigned_to`;
 const present = (d: DisputeRow) => ({
   id: d.id,
   status: d.status,

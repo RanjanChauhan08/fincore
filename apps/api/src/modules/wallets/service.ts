@@ -101,7 +101,7 @@ export const walletService = {
       type: string;
       description: string;
     }>(
-      `SELECT e.id, e.created_at, e.direction, e.amount_minor, e.currency, e.journal_id, j.type, j.description
+      `SELECT e.id, e.created_at, e.created_at::text AS cursor_ts, e.direction, e.amount_minor, e.currency, e.journal_id, j.type, j.description
          FROM ledger_entries e JOIN journal_transactions j ON j.id = e.journal_id
         WHERE ${where} ORDER BY e.created_at DESC, e.id DESC LIMIT $2`,
       params,
@@ -142,7 +142,7 @@ export const walletService = {
       description: string;
       journal_id: string;
     }>(
-      `SELECT e.id, e.created_at, e.direction, e.amount_minor, j.type, j.description, e.journal_id
+      `SELECT e.id, e.created_at, e.created_at::text AS cursor_ts, e.direction, e.amount_minor, j.type, j.description, e.journal_id
          FROM ledger_entries e JOIN journal_transactions j ON j.id = e.journal_id
         WHERE e.account_id = $1 AND e.created_at >= $2 AND e.created_at < $3 ORDER BY e.created_at, e.id`,
       [wallet.id, from, to],
