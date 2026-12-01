@@ -1,0 +1,23 @@
+{
+  "description": "Shared transfer-fee test vectors. Both the Python engine (Decimal) and the Node API (integer minor units) must produce exactly these fees. Rule: amount <= 1000.00 is free; otherwise 0.50% rounded half-even to the minor unit, clamped to [5.00, 250.00].",
+  "currency": "INR",
+  "vectors": [
+    { "amount": "0.01", "fee": "0.00" },
+    { "amount": "999.99", "fee": "0.00" },
+    { "amount": "1000.00", "fee": "0.00" },
+    { "amount": "1000.01", "fee": "5.00" },
+    { "amount": "1500.00", "fee": "7.50" },
+    { "amount": "2001.00", "fee": "10.00" },
+    { "amount": "2003.00", "fee": "10.02" },
+    { "amount": "2005.00", "fee": "10.02" },
+    { "amount": "2007.00", "fee": "10.04" },
+    { "amount": "2015.00", "fee": "10.08" },
+    { "amount": "3333.33", "fee": "16.67" },
+    { "amount": "9999.99", "fee": "50.00" },
+    { "amount": "10000.00", "fee": "50.00" },
+    { "amount": "49999.00", "fee": "250.00" },
+    { "amount": "50000.00", "fee": "250.00" },
+    { "amount": "50001.00", "fee": "250.00" },
+    { "amount": "200000.00", "fee": "250.00" }
+  ]
+}
