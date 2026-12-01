@@ -1,0 +1,11 @@
+{
+  "currency": "INR",
+  "provider": [
+    { "ref": "sim_pi_001", "amount": "500.00", "status": "succeeded" },
+    { "ref": "sim_pi_002", "amount": "250.00", "status": "succeeded" }
+  ],
+  "ledger": [
+    { "ref": "sim_pi_001", "amount": "500.00", "status": "succeeded" },
+    { "ref": "sim_pi_002", "amount": "249.99", "status": "succeeded" }
+  ]
+}

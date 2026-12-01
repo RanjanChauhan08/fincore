@@ -1,0 +1,14 @@
+{
+  "data": {
+    "currency": "INR",
+    "providerTotal": "750.00",
+    "ledgerTotal": "749.99",
+    "difference": "0.01",
+    "summary": { "matched": 1, "amount_mismatch": 1 },
+    "clean": false,
+    "items": [
+      { "kind": "matched", "ref": "sim_pi_001", "amount": "500.00" },
+      { "kind": "amount_mismatch", "ref": "sim_pi_002", "providerAmount": "250.00", "ledgerAmount": "249.99", "difference": "0.01" }
+    ]
+  }
+}
