@@ -110,6 +110,10 @@ services:
     depends_on: [db]
     restart: always
 
+networks:
+  data:
+    internal: true # no outbound internet and no published ports; only containers on this network reach the database
+
 secrets:
   postgres_password: { file: ./secrets/postgres_password }
   database_url: { file: ./secrets/database_url }

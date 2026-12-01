@@ -1,7 +1,7 @@
 # Local development / demo stack: copy .env.example to .env, then `docker compose up --build`.
 # Published ports (all bound to 127.0.0.1 only; change them in .env): web 3000, API 4000, Mailpit UI 8025.
-# Networks: "edge" for the user-facing services; "data" is internal (no route out) and is the only
-# network PostgreSQL and Redis are attached to.
+# Networks: "edge" for the user-facing services; "data" is the only network PostgreSQL and Redis are
+# attached to. In production (docker-compose.prod.yml) "data" is internal: no route out, no published ports.
 name: fincore
 
 x-api-env: &api-env
@@ -113,8 +113,7 @@ services:
 
 networks:
   edge: {}
-  data:
-    internal: true # no outbound internet; only containers on this network can reach the database
+  data: {} # locally the DB/Redis ports are published on 127.0.0.1 for tests and tools
 
 volumes:
   db-data:

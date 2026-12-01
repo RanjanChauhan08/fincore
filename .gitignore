@@ -25,3 +25,4 @@ dump.rdb
 secrets/
 config/environments/*.env
 !config/environments/*.env.example
+*.log
