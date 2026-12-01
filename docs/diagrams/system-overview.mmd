@@ -1,0 +1,28 @@
+flowchart LR
+  subgraph Browser
+    U[Customer / staff browser]
+  end
+  subgraph Edge["edge network"]
+    N[nginx<br/>TLS, HSTS, rate limits, request id]
+    W[Next.js web app<br/>BFF: tokens in httpOnly cookies]
+    A[Express API<br/>business rules, ledger, RBAC]
+    WK[Worker<br/>outbox, notifications, webhooks, risk jobs]
+    F[FastAPI finance engine<br/>Decimal maths, risk, reconciliation]
+    M[Mailpit / SMS sandbox]
+  end
+  subgraph Data["data network (internal, no internet)"]
+    P[(PostgreSQL<br/>system of record)]
+    R[(Redis<br/>BullMQ queues, rate limits)]
+  end
+  PR[Payment provider<br/>simulated or Stripe test mode]
+  U -->|HTTPS| N --> W -->|REST + Bearer| A
+  N -->|signed webhooks| A
+  A --> P
+  A --> R
+  WK --> P
+  WK --> R
+  A -->|service JWT, timeout, retries| F
+  WK -->|service JWT| F
+  A -->|idempotency keys| PR
+  PR -.->|signed webhook| N
+  WK --> M

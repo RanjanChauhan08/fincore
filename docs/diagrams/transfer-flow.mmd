@@ -1,0 +1,25 @@
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant W as Next.js BFF
+  participant A as Express API
+  participant P as PostgreSQL
+  participant Q as Worker (BullMQ)
+  B->>W: POST /api/bff/transfers (Idempotency-Key)
+  W->>A: POST /api/v1/transfers + Bearer (from httpOnly cookie)
+  A->>P: SELECT transfer by (owner, key)? replay if found
+  A->>P: BEGIN
+  A->>P: SELECT ledger_accounts ... ORDER BY id FOR UPDATE
+  A->>P: available = balance - active holds
+  alt amount >= 10,000.00
+    A->>P: INSERT hold + transfer(pending_confirmation) + MFA challenge
+  else enough funds
+    A->>P: INSERT journal + entries (DR sender, CR receiver, CR fees)
+    Note over P: trigger updates balances, CHECK wallet >= 0
+    A->>P: INSERT transfer(completed), audit, outbox, notifications
+  end
+  A->>P: COMMIT (deferred trigger: debits = credits)
+  A-->>W: 201 / 202 / 422 INSUFFICIENT_FUNDS
+  W-->>B: JSON (tokens never reach the browser)
+  Q->>P: claim outbox rows (SKIP LOCKED)
+  Q->>Q: send email/SMS (sandbox), risk scoring via finance engine

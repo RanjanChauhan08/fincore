@@ -1,0 +1,25 @@
+sequenceDiagram
+  autonumber
+  participant C as Customer
+  participant A as Express API
+  participant PR as Payment provider (test mode)
+  participant WK as Worker
+  participant P as PostgreSQL
+  C->>A: POST /payment-intents (Idempotency-Key)
+  A->>PR: create intent (provider idempotency key)
+  A->>P: INSERT payment_intent(requires_confirmation)
+  C->>A: POST /payment-intents/{id}/confirm (test card)
+  A->>PR: confirm
+  A->>P: status = processing (wallet NOT credited yet)
+  PR-->>WK: event (simulated provider: queued delivery)
+  WK->>A: POST /webhooks/provider + FinCore-Signature
+  A->>A: verify HMAC and timestamp, max 300 s old
+  A->>P: BEGIN, INSERT provider_events ON CONFLICT DO NOTHING
+  alt duplicate event id
+    A-->>WK: 200 duplicate=true (nothing changes)
+  else amount differs
+    A->>P: risk alert, outcome=flagged (not credited)
+  else first delivery
+    A->>P: lock intent, DR provider_clearing and CR wallet, status succeeded
+  end
+  A->>P: COMMIT

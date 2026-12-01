@@ -1,0 +1,76 @@
+erDiagram
+  users ||--o| customer_profiles : has
+  users ||--o{ sessions : opens
+  sessions ||--o{ refresh_tokens : rotates
+  users ||--o{ mfa_challenges : receives
+  users ||--o{ ledger_accounts : owns
+  ledger_accounts ||--o{ ledger_entries : "is posted by"
+  journal_transactions ||--|{ ledger_entries : "has 2+ (debits = credits)"
+  journal_transactions |o--o| journal_transactions : reverses
+  ledger_accounts ||--o{ holds : reserves
+  users ||--o{ beneficiaries : saves
+  beneficiaries }o--|| ledger_accounts : "points to"
+  users ||--o{ transfers : initiates
+  transfers }o--|| ledger_accounts : "from / to"
+  transfers |o--o| journal_transactions : "posted as"
+  transfers |o--o| holds : "held by"
+  users ||--o{ payment_intents : "tops up"
+  payment_intents |o--o| journal_transactions : "credited by"
+  payment_intents ||--o{ refunds : has
+  payment_intents }o--o| settlements : "paid out in"
+  settlements |o--o| journal_transactions : "posted as"
+  users ||--o{ disputes : opens
+  disputes }o--o| transfers : about
+  disputes }o--o| payment_intents : about
+  users ||--o{ risk_alerts : "flagged in"
+  reconciliation_runs ||--o{ reconciliation_items : contains
+  users ||--o{ notifications : receives
+  users ||--o{ audit_events : "acts in"
+  users {
+    uuid id PK
+    citext email UK
+    text role "customer, support_agent, operations_analyst, finance_admin, platform_admin"
+    text password_hash "bcrypt"
+    bool mfa_enabled "required for staff"
+  }
+  ledger_accounts {
+    uuid id PK
+    text account_number UK
+    text kind "customer_wallet, provider_clearing, settlement_bank, fee_revenue, suspense"
+    text type "asset, liability, revenue, expense"
+    char currency
+    bigint balance_minor "trigger-maintained; wallet >= 0"
+  }
+  journal_transactions {
+    uuid id PK
+    text type
+    uuid reverses_id UK "reverse once"
+  }
+  ledger_entries {
+    bigint id PK
+    uuid journal_id FK
+    uuid account_id FK
+    text direction "debit or credit"
+    bigint amount_minor "> 0, immutable"
+  }
+  transfers {
+    uuid id PK
+    text status
+    bigint amount_minor
+    bigint fee_minor
+    text idempotency_key "UNIQUE per owner"
+  }
+  payment_intents {
+    uuid id PK
+    text provider_intent_id UK
+    text status
+    bigint refunded_minor "<= amount"
+  }
+  provider_events {
+    bigint id PK
+    text provider_event_id "UNIQUE per provider"
+  }
+  audit_events {
+    bigint id PK
+    text action "append-only"
+  }
