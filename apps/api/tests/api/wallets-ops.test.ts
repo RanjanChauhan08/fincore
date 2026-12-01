@@ -196,3 +196,23 @@ describe('operations back office', () => {
     expect(retry.body.data.queue).toBe('notifications');
   });
 });
+
+describe('regression: pagination with identical timestamps', () => {
+  it('walks every entry of a wallet whose entries share one timestamp, with no gaps or repeats', async () => {
+    // All seed entries were written in one transaction, so they share created_at to the microsecond.
+    const asha = await walletOf(ASHA);
+    const h = await bearer(ASHA);
+    const all = await pool.query('SELECT id FROM ledger_entries WHERE account_id = $1', [asha.id]);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res: import('supertest').Response = await api()
+        .get(`/api/v1/wallets/${asha.id}/transactions?limit=1${cursor ? `&cursor=${cursor}` : ''}`)
+        .set(h);
+      seen.push(...res.body.data.map((e: { id: string }) => e.id));
+      cursor = res.body.page.nextCursor;
+    } while (cursor);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.length).toBe(all.rowCount);
+  });
+});

@@ -44,7 +44,7 @@ export interface IntentRow {
   account_number?: string;
 }
 
-const SELECT_INTENT = `SELECT p.*, a.account_number FROM payment_intents p JOIN ledger_accounts a ON a.id = p.account_id`;
+const SELECT_INTENT = `SELECT p.*, p.created_at::text AS cursor_ts, a.account_number FROM payment_intents p JOIN ledger_accounts a ON a.id = p.account_id`;
 
 export const presentIntent = (p: IntentRow) => ({
   id: p.id,

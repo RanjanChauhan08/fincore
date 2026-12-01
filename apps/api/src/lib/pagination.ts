@@ -27,11 +27,17 @@ export function decodeCursor(raw: string | undefined): Cursor | null {
   throw badRequest('Invalid pagination cursor.', { cursor: ['Invalid cursor.'] });
 }
 
-/** Takes limit+1 rows and returns the page plus the next cursor. */
-export function paginate<T extends { created_at: Date | string; id: string | number }>(rows: T[], limit: number) {
+/**
+ * Takes limit+1 rows and returns the page plus the next cursor.
+ * Queries should also select `created_at::text AS cursor_ts`: PostgreSQL keeps microseconds but a JS
+ * Date keeps milliseconds, and a millisecond cursor silently skips rows that share a timestamp
+ * (every entry of one journal does). See docs/operations/postmortems/2026-12-01-statement-pagination-skipped-entries.md.
+ */
+export function paginate<T extends { created_at: Date | string; id: string | number; cursor_ts?: string }>(rows: T[], limit: number) {
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
   const last = items[items.length - 1];
-  const nextCursor = hasMore && last ? encodeCursor({ createdAt: new Date(last.created_at).toISOString(), id: String(last.id) }) : null;
-  return { items, nextCursor };
+  const nextCursor =
+    hasMore && last ? encodeCursor({ createdAt: last.cursor_ts ?? new Date(last.created_at).toISOString(), id: String(last.id) }) : null;
+  return { items: items.map(({ cursor_ts: _c, ...rest }) => rest as unknown as T), nextCursor };
 }

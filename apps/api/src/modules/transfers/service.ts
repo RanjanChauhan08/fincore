@@ -63,7 +63,7 @@ export interface CreateTransferInput {
 
 const HOLD_MINUTES = 15;
 const SELECT_TRANSFER = `
-  SELECT t.*, fa.account_number AS from_number, ta.account_number AS to_number, ta.owner_id AS to_owner_id, b.nickname
+  SELECT t.*, t.created_at::text AS cursor_ts, fa.account_number AS from_number, ta.account_number AS to_number, ta.owner_id AS to_owner_id, b.nickname
     FROM transfers t
     JOIN ledger_accounts fa ON fa.id = t.from_account_id
     JOIN ledger_accounts ta ON ta.id = t.to_account_id
