@@ -29,7 +29,8 @@ docker compose up --build       # db, redis, mailpit, migrate, seed, api, worker
 - Web app: http://localhost:3000 · API docs: http://localhost:4000/api/docs · Mailpit (email sandbox): http://localhost:8025
 - Sign in with a demo account (password `Password123!`): `asha@fincore.test` (customer), `support@`, `analyst@`,
   `finance@`, `admin@fincore.test` (staff; the one-time code is shown on screen in demo mode).
-- If ports 5432/6379 are busy on your machine, set `DB_HOST_PORT` / `REDIS_HOST_PORT` in `.env`.
+- Ports busy (e.g. another project on 3000/4000)? Set `WEB_HOST_PORT`, `API_HOST_PORT`, `MAIL_UI_HOST_PORT`, `DB_HOST_PORT`, `REDIS_HOST_PORT` in `.env`.
+- Windows: double-click `scripts\windows\start-local.cmd` (output in `docker-start.log`).
 
 ## Local development without Docker for the apps
 

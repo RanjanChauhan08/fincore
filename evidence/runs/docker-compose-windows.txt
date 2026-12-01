@@ -1,0 +1,86 @@
+# docker compose up --build on Windows 11 + Docker Desktop, 2026-12-01 (scripts/windows/start-local.cmd)
+# Host ports from .env: web 3100, API 4100, Mailpit 8125
+
+ Image fincore-seed Built 
+ Image fincore-finance-engine Built 
+ Image fincore-api Built 
+ Image fincore-web Built 
+ Image fincore-worker Built 
+ Image fincore-migrate Built 
+ Network fincore_data Creating 
+ Network fincore_edge Creating 
+ Volume fincore_db-data Creating 
+ Volume fincore_redis-data Creating 
+ Volume fincore_db-data Creating 
+ Network fincore_data Creating 
+ Network fincore_edge Creating 
+ Volume fincore_redis-data Creating 
+ Volume fincore_redis-data Created 
+ Volume fincore_redis-data Created 
+ Volume fincore_db-data Created 
+ Volume fincore_db-data Created 
+ Network fincore_edge Created 
+ Network fincore_edge Created 
+ Container fincore-mailpit-1 Creating 
+ Container fincore-finance-engine-1 Creating 
+ Network fincore_data Created 
+ Network fincore_data Created 
+ Container fincore-db-1 Creating 
+ Container fincore-redis-1 Creating 
+ Container fincore-finance-engine-1 Created 
+ Container fincore-mailpit-1 Created 
+ Container fincore-redis-1 Created 
+ Container fincore-db-1 Created 
+ Container fincore-migrate-1 Creating 
+ Container fincore-migrate-1 Created 
+ Container fincore-seed-1 Creating 
+ Container fincore-seed-1 Created 
+ Container fincore-worker-1 Creating 
+ Container fincore-api-1 Creating 
+ Container fincore-worker-1 Created 
+ Container fincore-api-1 Created 
+ Container fincore-web-1 Creating 
+ Container fincore-web-1 Created 
+ Container fincore-finance-engine-1 Starting 
+ Container fincore-db-1 Starting 
+ Container fincore-mailpit-1 Starting 
+ Container fincore-redis-1 Starting 
+ Container fincore-finance-engine-1 Started 
+ Container fincore-db-1 Started 
+ Container fincore-db-1 Waiting 
+ Container fincore-mailpit-1 Started 
+ Container fincore-redis-1 Started 
+ Container fincore-db-1 Healthy 
+ Container fincore-migrate-1 Starting 
+ Container fincore-migrate-1 Started 
+ Container fincore-migrate-1 Waiting 
+ Container fincore-migrate-1 Exited 
+ Container fincore-seed-1 Starting 
+ Container fincore-seed-1 Started 
+ Container fincore-seed-1 Waiting 
+ Container fincore-redis-1 Waiting 
+ Container fincore-redis-1 Waiting 
+ Container fincore-seed-1 Waiting 
+ Container fincore-seed-1 Exited 
+ Container fincore-seed-1 Exited 
+ Container fincore-redis-1 Healthy 
+ Container fincore-worker-1 Starting 
+ Container fincore-redis-1 Healthy 
+ Container fincore-api-1 Starting 
+ Container fincore-worker-1 Started 
+ Container fincore-api-1 Started 
+ Container fincore-api-1 Waiting 
+ Container fincore-api-1 Healthy 
+ Container fincore-web-1 Starting 
+ Container fincore-web-1 Started 
+NAME                       IMAGE                    COMMAND                  SERVICE          CREATED          STATUS                                     PORTS
+fincore-api-1              fincore-api              "/sbin/tini -- node …"   api              33 seconds ago   Up 6 seconds (healthy)                     127.0.0.1:4100->4000/tcp
+fincore-db-1               postgres:16-alpine       "docker-entrypoint.s…"   db               34 seconds ago   Up 28 seconds (healthy)                    5432/tcp
+fincore-finance-engine-1   fincore-finance-engine   "sh -c 'exec uvicorn…"   finance-engine   34 seconds ago   Up 28 seconds (healthy)                    8000/tcp
+fincore-mailpit-1          axllent/mailpit:v1.21    "/mailpit"               mailpit          34 seconds ago   Up 28 seconds (healthy)                    127.0.0.1:8125->8025/tcp
+fincore-redis-1            redis:7-alpine           "docker-entrypoint.s…"   redis            34 seconds ago   Up 27 seconds (healthy)                    6379/tcp
+fincore-web-1              fincore-web              "/sbin/tini -- /bin/…"   web              33 seconds ago   Up Less than a second (health: starting)   127.0.0.1:3100->3000/tcp
+fincore-worker-1           fincore-worker           "/sbin/tini -- node …"   worker           33 seconds ago   Up 6 seconds (healthy)                     4000/tcp
+
+# Browser check: asha@fincore.test signed in at http://localhost:3100/app (balances shown, Simulated funds label).
+# Webhook check inside Docker: top-up 100.00 with card 4242... -> status succeeded, wallet 48492.50 -> 48592.50 (worker delivered the signed webhook to http://api:4000).
