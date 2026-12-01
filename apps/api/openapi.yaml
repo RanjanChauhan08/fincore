@@ -1,0 +1,2775 @@
+# FinCore API contract. The platform test checks every operation here exists in the running API.
+openapi: 3.0.3
+info:
+  title: FinCore API
+  version: 1.0.0
+  license:
+    name: Educational use only (synthetic data, simulated funds)
+    url: https://example.com/fincore-license
+  description: |-
+    Digital wallet, double-entry ledger and payment processing — **simulated funds only, provider in test mode**.
+
+    **Money:** amounts are decimal strings ("2005.00") in requests; responses carry both `amount` (string) and `amountMinor` (integer paise/cents). JSON numbers are refused for amounts.
+
+    **Ledger semantics:** every money movement is one journal of ≥2 entries whose debits equal credits (checked by the API and again by a deferred database trigger at COMMIT). Wallets are liability accounts (credit increases). Entries are immutable; corrections are reversal journals. Wallet balances cannot go negative (database CHECK).
+
+    **Transfer lifecycle:** pending_confirmation → completed | cancelled | failed; completed → reversed. Top-up lifecycle: requires_confirmation → processing → succeeded | failed. Dispute lifecycle: open → under_review → resolved_customer | resolved_rejected.
+
+    **Idempotency:** POST /transfers and POST /payment-intents require `Idempotency-Key`; refunds also accept it. Same key + same body → the original response (header `Idempotent-Replayed: true`). Same key + different body → 422 IDEMPOTENCY_KEY_REUSED.
+
+    **Pagination:** keyset. Lists return `page.nextCursor`; pass it back as `cursor`. `limit` 1–100 (default 25).
+
+    **Errors:** always `{ error: { code, message, requestId, fields?, details? } }`. See docs/api.md for the full code list.
+
+    **Webhooks:** see POST /webhooks/provider for the signature scheme.
+servers:
+  - url: /api/v1
+tags:
+  - name: Auth
+    description: Auth endpoints.
+  - name: Me
+    description: Me endpoints.
+  - name: Wallets
+    description: Wallets endpoints.
+  - name: Beneficiaries
+    description: Beneficiaries endpoints.
+  - name: Transfers
+    description: Transfers endpoints.
+  - name: Payments
+    description: Payments endpoints.
+  - name: Webhooks
+    description: Webhooks endpoints.
+  - name: Disputes
+    description: Disputes endpoints.
+  - name: Operations
+    description: Operations endpoints.
+  - name: Risk
+    description: Risk endpoints.
+  - name: Settlement
+    description: Settlement endpoints.
+  - name: Reconciliation
+    description: Reconciliation endpoints.
+  - name: Administration
+    description: Administration endpoints.
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Sign in (step 1)
+      description: Customers receive tokens. Staff (and customers with MFA) receive an MFA challenge instead; the one-time code is sent by the SMS sandbox. With MFA_DEV_ECHO=true (test/demo only) the code is also returned as devCode. 5 wrong passwords lock the account for 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    oneOf:
+                      - $ref: "#/components/schemas/Tokens"
+                      - $ref: "#/components/schemas/MfaChallenge"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "423":
+          $ref: "#/components/responses/Locked"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      security: []
+      operationId: postAuthLogin
+  /auth/mfa/verify:
+    post:
+      tags:
+        - Auth
+      summary: "Sign in (step 2): verify the one-time code"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - challengeId
+                - code
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Tokens"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      security: []
+      operationId: postAuthMfaVerify
+  /auth/refresh:
+    post:
+      tags:
+        - Auth
+      summary: Rotate the refresh token
+      description: Each refresh token works once. Replaying a used token after the 30 s grace window revokes the session (TOKEN_REUSED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - refreshToken
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Tokens"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      security: []
+      operationId: postAuthRefresh
+  /auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Sign out this session
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: []
+              properties:
+                refreshToken:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - loggedOut
+                    properties:
+                      loggedOut:
+                        type: boolean
+        "400":
+          $ref: "#/components/responses/BadRequest"
+      security: []
+      operationId: postAuthLogout
+  /auth/logout-all:
+    post:
+      tags:
+        - Auth
+      summary: Sign out every session
+      security: &a1
+        - bearer: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - revokedSessions
+                    properties:
+                      revokedSessions:
+                        type: integer
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: postAuthLogoutAll
+  /auth/reauth:
+    post:
+      tags:
+        - Auth
+      summary: Re-enter the password to unlock sensitive actions for 5 minutes
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - password
+              properties:
+                password:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - reauthenticatedUntil
+                    properties:
+                      reauthenticatedUntil:
+                        type: string
+                        format: date-time
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      operationId: postAuthReauth
+  /auth/change-password:
+    post:
+      tags:
+        - Auth
+      summary: Change password (needs reauth; signs out other sessions)
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - newPassword
+              properties:
+                newPassword:
+                  type: string
+                  minLength: 12
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - otherSessionsRevoked
+                    properties:
+                      otherSessionsRevoked:
+                        type: integer
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: postAuthChangePassword
+  /auth/me:
+    get:
+      tags:
+        - Auth
+      summary: Current user
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getAuthMe
+  /me/profile:
+    get:
+      tags:
+        - Me
+      summary: My profile
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getMeProfile
+    patch:
+      tags:
+        - Me
+      summary: Update my city
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - city
+              properties:
+                city:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: patchMeProfile
+  /me/notifications:
+    get:
+      tags:
+        - Me
+      summary: Email/SMS sandbox outbox for me (one-time codes masked)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Notification"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getMeNotifications
+  /wallets:
+    get:
+      tags:
+        - Wallets
+      summary: My wallets (balances are simulated)
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Wallet"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getWallets
+    post:
+      tags:
+        - Wallets
+      summary: Open a wallet (max 4)
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - currency
+              properties:
+                currency:
+                  type: string
+                  enum:
+                    - INR
+                    - USD
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Wallet"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postWallets
+  /wallets/{walletId}:
+    get:
+      tags:
+        - Wallets
+      summary: One wallet (owner, or staff with customers:read)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/WalletId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Wallet"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getWalletsByWalletId
+  /wallets/{walletId}/transactions:
+    get:
+      tags:
+        - Wallets
+      summary: Ledger entries for a wallet, newest first
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/WalletId"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum:
+              - debit
+              - credit
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LedgerLine"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getWalletsByWalletIdTransactions
+  /wallets/{walletId}/statement:
+    get:
+      tags:
+        - Wallets
+      summary: Statement for [from, to) as JSON or CSV
+      security: *a1
+      description: opening + credits - debits = closing, to the minor unit. format=csv returns text/csv with a SIMULATED FUNDS header; cells starting with = + - @ are prefixed with a quote to stop spreadsheet formula injection.
+      parameters:
+        - $ref: "#/components/parameters/WalletId"
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum:
+              - json
+              - csv
+            default: json
+      responses:
+        "200":
+          description: Statement
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Statement"
+            text/csv:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getWalletsByWalletIdStatement
+  /beneficiaries:
+    get:
+      tags:
+        - Beneficiaries
+      summary: My beneficiaries
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Beneficiary"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getBeneficiaries
+    post:
+      tags:
+        - Beneficiaries
+      summary: Add a beneficiary (needs reauth)
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - accountNumber
+                - nickname
+              properties:
+                accountNumber:
+                  type: string
+                  pattern: ^FC\d{10}$
+                nickname:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Beneficiary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postBeneficiaries
+  /beneficiaries/{beneficiaryId}:
+    delete:
+      tags:
+        - Beneficiaries
+      summary: Remove a beneficiary
+      security: *a1
+      parameters:
+        - name: beneficiaryId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Removed
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: deleteBeneficiariesByBeneficiaryId
+  /transfers/quote:
+    post:
+      tags:
+        - Transfers
+      summary: Fee quote
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - amount
+              properties:
+                amount: &a2
+                  type: string
+                  pattern: ^(0|[1-9]\d{0,11})(\.\d{1,2})?$
+                  example: "2005.00"
+                  description: Decimal string. Never a JSON number.
+                currency:
+                  type: string
+                  enum:
+                    - INR
+                    - USD
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Quote"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: postTransfersQuote
+  /transfers:
+    get:
+      tags:
+        - Transfers
+      summary: My transfers (sent and received)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TransferStatus"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Transfer"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getTransfers
+    post:
+      tags:
+        - Transfers
+      summary: Send money to a beneficiary
+      security: *a1
+      description: "Idempotency-Key is REQUIRED. Same key + same body replays the original result (Idempotent-Replayed: true); same key + different body → 422 IDEMPOTENCY_KEY_REUSED. Amounts ≥ 10,000.00 return 202 pending_confirmation with funds held and a one-time code sent; confirm with POST /transfers/{id}/confirm. Insufficient funds → 422 INSUFFICIENT_FUNDS and the failed attempt is recorded."
+      parameters:
+        - &a3
+          $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - fromWalletId
+                - beneficiaryId
+                - amount
+              properties:
+                fromWalletId:
+                  type: string
+                  format: uuid
+                beneficiaryId:
+                  type: string
+                  format: uuid
+                amount: *a2
+                note:
+                  type: string
+                  maxLength: 140
+      responses:
+        "201":
+          description: Completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+        "202":
+          description: Pending confirmation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+                  confirmation:
+                    $ref: "#/components/schemas/MfaChallenge"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postTransfers
+  /transfers/{transferId}:
+    get:
+      tags:
+        - Transfers
+      summary: One transfer
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/TransferId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getTransfersByTransferId
+  /transfers/{transferId}/confirm:
+    post:
+      tags:
+        - Transfers
+      summary: Confirm a held transfer with the one-time code
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/TransferId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - code
+              properties:
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+      operationId: postTransfersByTransferIdConfirm
+  /transfers/{transferId}/cancel:
+    post:
+      tags:
+        - Transfers
+      summary: Cancel a held transfer and release the funds
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/TransferId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+      operationId: postTransfersByTransferIdCancel
+  /transfers/{transferId}/reverse:
+    post:
+      tags:
+        - Transfers
+      summary: Reverse a completed transfer (finance_admin, needs reauth)
+      security: *a1
+      description: Posts a mirror-image reversal journal (fee included). The original entries are never edited. A journal can be reversed once (409 ALREADY_REVERSED). If the receiver no longer holds the money → 422 REVERSAL_INSUFFICIENT_FUNDS.
+      parameters:
+        - $ref: "#/components/parameters/TransferId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Transfer"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postTransfersByTransferIdReverse
+  /payment-intents:
+    get:
+      tags:
+        - Payments
+      summary: My top-ups
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentIntent"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+      operationId: getPaymentIntents
+    post:
+      tags:
+        - Payments
+      summary: Create a card top-up (test mode)
+      security: *a1
+      parameters:
+        - *a3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - walletId
+                - amount
+              properties:
+                walletId:
+                  type: string
+                  format: uuid
+                amount: *a2
+      responses:
+        "200":
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PaymentIntent"
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PaymentIntent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postPaymentIntents
+  /payment-intents/{intentId}:
+    get:
+      tags:
+        - Payments
+      summary: One top-up
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/IntentId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PaymentIntent"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getPaymentIntentsByIntentId
+  /payment-intents/{intentId}/confirm:
+    post:
+      tags:
+        - Payments
+      summary: Pay with a test card; the outcome arrives by webhook
+      security: *a1
+      description: "Test cards: 4242424242424242 succeeds, 4000000000000002 is declined. Other numbers → 422 CARD_NOT_TEST_CARD. simulate.duplicateWebhook and simulate.amountOverrideMinor are incident-drill controls (simulated provider, non-production only)."
+      parameters:
+        - $ref: "#/components/parameters/IntentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - testCard
+              properties:
+                testCard:
+                  type: string
+                simulate:
+                  type: object
+                  additionalProperties: false
+                  required: []
+                  properties:
+                    duplicateWebhook:
+                      type: boolean
+                    amountOverrideMinor:
+                      type: integer
+      responses:
+        "202":
+          description: Processing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/PaymentIntent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postPaymentIntentsByIntentIdConfirm
+  /payment-intents/{intentId}/refunds:
+    post:
+      tags:
+        - Payments
+      summary: Refund a top-up (finance_admin, needs reauth)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/IntentId"
+        - *a3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - amount
+                - reason
+              properties:
+                amount: *a2
+                reason:
+                  type: string
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Refund"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postPaymentIntentsByIntentIdRefunds
+  /webhooks/provider:
+    post:
+      tags:
+        - Webhooks
+      summary: Payment provider webhook (signed)
+      description: 'Header FinCore-Signature (or Stripe-Signature): t=<unix>,v1=<hex HMAC-SHA256 of "t.rawBody" with PROVIDER_WEBHOOK_SECRET>. Rejected if missing, mismatched or older than 300 s. Each event id is applied at most once; duplicates return 200 with duplicate=true so the provider stops retrying.'
+      parameters:
+        - name: FinCore-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+            example: t=1764600000,v1=5f2b…
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderEvent"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - received
+                      - duplicate
+                    properties:
+                      received:
+                        type: boolean
+                      duplicate:
+                        type: boolean
+                      outcome:
+                        type: string
+                        enum:
+                          - applied
+                          - ignored
+                          - flagged
+                      detail:
+                        type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+      security: []
+      operationId: postWebhooksProvider
+  /disputes:
+    get:
+      tags:
+        - Disputes
+      summary: "Disputes (customers: own; support/finance: all)"
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Dispute"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getDisputes
+    post:
+      tags:
+        - Disputes
+      summary: Open a dispute on a completed transfer or succeeded top-up
+      security: *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+                - description
+              properties:
+                transferId:
+                  type: string
+                  format: uuid
+                paymentIntentId:
+                  type: string
+                  format: uuid
+                reason:
+                  type: string
+                  enum:
+                    - unauthorized
+                    - wrong_amount
+                    - not_received
+                    - duplicate
+                    - other
+                description:
+                  type: string
+                  minLength: 10
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Dispute"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postDisputes
+  /disputes/{disputeId}:
+    get:
+      tags:
+        - Disputes
+      summary: One dispute
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/DisputeId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Dispute"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getDisputesByDisputeId
+  /disputes/{disputeId}/review:
+    post:
+      tags:
+        - Disputes
+      summary: Take a dispute for review (support_agent / finance_admin)
+      security: *a1
+      description: "Optimistic concurrency: send the version you read; a stale version → 409 VERSION_CONFLICT."
+      parameters:
+        - $ref: "#/components/parameters/DisputeId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - version
+              properties:
+                version:
+                  type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Dispute"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+      operationId: postDisputesByDisputeIdReview
+  /disputes/{disputeId}/resolve:
+    post:
+      tags:
+        - Disputes
+      summary: Resolve (finance_admin, needs reauth)
+      security: *a1
+      description: outcome=customer on a transfer reverses it in the same transaction. On a top-up, issue the refund first (422 REFUND_REQUIRED_FIRST).
+      parameters:
+        - $ref: "#/components/parameters/DisputeId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - version
+                - outcome
+                - note
+              properties:
+                version:
+                  type: integer
+                outcome:
+                  type: string
+                  enum:
+                    - customer
+                    - rejected
+                note:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Dispute"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postDisputesByDisputeIdResolve
+  /ops/customers:
+    get:
+      tags:
+        - Operations
+      summary: Search customers (customers:read)
+      security: *a1
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsCustomers
+  /ops/customers/{userId}:
+    get:
+      tags:
+        - Operations
+      summary: Customer detail with wallets and recent transfers (phone masked)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getOpsCustomersByUserId
+  /ops/transfers:
+    get:
+      tags:
+        - Operations
+      summary: All transfers
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TransferStatus"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Transfer"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsTransfers
+  /ops/payments:
+    get:
+      tags:
+        - Operations
+      summary: All top-ups
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PaymentIntent"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsPayments
+  /ops/ledger/trial-balance:
+    get:
+      tags:
+        - Operations
+      summary: Trial balance and ledger invariants
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required:
+                      - accounts
+                      - invariants
+                    properties:
+                      accounts:
+                        type: array
+                        items:
+                          type: object
+                      invariants:
+                        $ref: "#/components/schemas/LedgerInvariants"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsLedgerTrialBalance
+  /ops/ledger/journals/{journalId}:
+    get:
+      tags:
+        - Operations
+      summary: A journal with its entries
+      security: *a1
+      parameters:
+        - name: journalId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getOpsLedgerJournalsByJournalId
+  /ops/wallets/{walletId}/freeze:
+    post:
+      tags:
+        - Operations
+      summary: Freeze a wallet (needs reauth)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/WalletId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: postOpsWalletsByWalletIdFreeze
+  /ops/wallets/{walletId}/unfreeze:
+    post:
+      tags:
+        - Operations
+      summary: Unfreeze a wallet (needs reauth)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/WalletId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - reason
+              properties:
+                reason:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: postOpsWalletsByWalletIdUnfreeze
+  /ops/risk/scan:
+    post:
+      tags:
+        - Risk
+      summary: Score recent activity with the finance engine and store alerts
+      security: *a1
+      description: "Decision support only: alerts never block customers or move money."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: []
+              properties:
+                hours:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      operationId: postOpsRiskScan
+  /ops/risk/alerts:
+    get:
+      tags:
+        - Risk
+      summary: Risk alerts
+      security: *a1
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - open
+              - acknowledged
+              - dismissed
+              - escalated
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsRiskAlerts
+  /ops/risk/alerts/{alertId}:
+    patch:
+      tags:
+        - Risk
+      summary: Review an alert
+      security: *a1
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - status
+                - note
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - acknowledged
+                    - dismissed
+                    - escalated
+                note:
+                  type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: patchOpsRiskAlertsByAlertId
+  /ops/settlements:
+    get:
+      tags:
+        - Settlement
+      summary: Recent settlements
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Settlement"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsSettlements
+    post:
+      tags:
+        - Settlement
+      summary: Run a provider payout for unsettled top-ups (finance_admin)
+      security: *a1
+      description: "simulateFailure=true makes the simulated provider fail the payout: no ledger entry is written and the payments are released for the next run."
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: []
+              properties:
+                currency:
+                  type: string
+                  enum:
+                    - INR
+                    - USD
+                simulateFailure:
+                  type: boolean
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Settlement"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: postOpsSettlements
+  /ops/settlements/{settlementId}/retry:
+    post:
+      tags:
+        - Settlement
+      summary: Finish a settlement stuck in pending
+      security: *a1
+      parameters:
+        - name: settlementId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Settlement"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+      operationId: postOpsSettlementsBySettlementIdRetry
+  /ops/reconciliation/runs:
+    get:
+      tags:
+        - Reconciliation
+      summary: Recent runs
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsReconciliationRuns
+    post:
+      tags:
+        - Reconciliation
+      summary: Reconcile provider records with the ledger (finance engine)
+      security: *a1
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: []
+              properties:
+                currency:
+                  type: string
+                  enum:
+                    - INR
+                    - USD
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReconciliationRun"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      operationId: postOpsReconciliationRuns
+  /ops/reconciliation/runs/{runId}:
+    get:
+      tags:
+        - Reconciliation
+      summary: One run with its items
+      security: *a1
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ReconciliationRun"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: getOpsReconciliationRunsByRunId
+  /ops/reports/summary:
+    get:
+      tags:
+        - Operations
+      summary: Operations report (volumes, liabilities, fees, alerts, disputes, ledger health)
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsReportsSummary
+  /ops/audit:
+    get:
+      tags:
+        - Operations
+      summary: Audit trail (append-only)
+      security: *a1
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: string
+        - name: before
+          in: query
+          schema:
+            type: integer
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsAudit
+  /ops/failed-jobs:
+    get:
+      tags:
+        - Operations
+      summary: Jobs that used all retries
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsFailedJobs
+  /ops/failed-jobs/{jobId}/retry:
+    post:
+      tags:
+        - Operations
+      summary: Re-run a failed job (processors are idempotent)
+      security: *a1
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      operationId: postOpsFailedJobsByJobIdRetry
+  /ops/users:
+    get:
+      tags:
+        - Administration
+      summary: All users (platform_admin)
+      security: *a1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      operationId: getOpsUsers
+  /ops/users/{userId}:
+    patch:
+      tags:
+        - Administration
+      summary: Change role / disable / unlock (needs reauth; revokes sessions)
+      security: *a1
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: []
+              properties:
+                role:
+                  type: string
+                disabled:
+                  type: boolean
+                unlock:
+                  type: boolean
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+      operationId: patchOpsUsersByUserId
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9_-]{8,100}$
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    TransferStatus:
+      name: status
+      in: query
+      schema:
+        type: string
+        enum:
+          - pending_confirmation
+          - completed
+          - failed
+          - cancelled
+          - reversed
+    WalletId:
+      name: walletId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TransferId:
+      name: transferId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IntentId:
+      name: intentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    DisputeId:
+      name: disputeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Invalid input (VALIDATION_ERROR with fields, INVALID_JSON, IDEMPOTENCY_KEY_REQUIRED, INVALID_SIGNATURE, MFA_*)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: …
+              requestId: 6f1c…
+    Unauthenticated:
+      description: Missing/expired token or revoked session
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: UNAUTHENTICATED
+              message: …
+              requestId: 6f1c…
+    Forbidden:
+      description: Role not allowed (FORBIDDEN) or fresh password needed (REAUTH_REQUIRED)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: FORBIDDEN
+              message: …
+              requestId: 6f1c…
+    NotFound:
+      description: Not found, or not yours (other customers’ resources are reported as not found)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: NOT_FOUND
+              message: …
+              requestId: 6f1c…
+    Conflict:
+      description: INVALID_STATE, ALREADY_REVERSED, VERSION_CONFLICT, DISPUTE_ALREADY_OPEN, TRANSFER_EXPIRED, CONCURRENT_UPDATE
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INVALID_STATE
+              message: …
+              requestId: 6f1c…
+    Unprocessable:
+      description: "Business rule refused: INSUFFICIENT_FUNDS, IDEMPOTENCY_KEY_REUSED, ACCOUNT_FROZEN, CURRENCY_MISMATCH, AMOUNT_TOO_LARGE, REFUND_EXCEEDS_PAYMENT, …"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INSUFFICIENT_FUNDS
+              message: …
+              requestId: 6f1c…
+    RateLimited:
+      description: Too many attempts
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: RATE_LIMITED
+              message: …
+              requestId: 6f1c…
+    Locked:
+      description: Account temporarily locked after failed sign-ins
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: ACCOUNT_LOCKED
+              message: …
+              requestId: 6f1c…
+    Unavailable:
+      description: Finance engine unavailable; nothing changed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: FINANCE_ENGINE_UNAVAILABLE
+              message: …
+              requestId: 6f1c…
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - requestId
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            requestId:
+              type: string
+            fields:
+              type: object
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+            details:
+              type: object
+    PageInfo:
+      type: object
+      additionalProperties: false
+      required:
+        - nextCursor
+      properties:
+        nextCursor:
+          type: string
+          nullable: true
+    Money: &a4
+      type: object
+      additionalProperties: false
+      required:
+        - amount
+        - amountMinor
+        - currency
+      properties:
+        amount: *a2
+        amountMinor:
+          type: integer
+          description: Integer minor units (paise/cents)
+        currency:
+          type: string
+          enum:
+            - INR
+            - USD
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    User:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - email
+        - name
+        - role
+        - mfaEnabled
+      properties:
+        id:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+            - customer
+            - support_agent
+            - operations_analyst
+            - finance_admin
+            - platform_admin
+        mfaEnabled:
+          type: boolean
+    Tokens:
+      type: object
+      additionalProperties: false
+      required:
+        - accessToken
+        - refreshToken
+        - expiresIn
+        - user
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+        user:
+          $ref: "#/components/schemas/User"
+    MfaChallenge:
+      type: object
+      additionalProperties: false
+      required:
+        - challengeId
+        - channel
+      properties:
+        mfaRequired:
+          type: boolean
+        challengeId:
+          type: string
+        channel:
+          type: string
+          enum:
+            - sms
+        expiresInSeconds:
+          type: integer
+        devCode:
+          type: string
+          description: Only when MFA_DEV_ECHO=true (simulation)
+    Wallet:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - accountNumber
+        - name
+        - currency
+        - status
+        - balance
+        - held
+        - available
+        - simulated
+        - createdAt
+      properties:
+        id:
+          type: string
+        accountNumber:
+          type: string
+        name:
+          type: string
+        currency:
+          type: string
+        status:
+          type: string
+          enum:
+            - active
+            - frozen
+            - closed
+        balance: *a4
+        held: *a4
+        available: *a4
+        simulated:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    LedgerLine:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - journalId
+        - type
+        - description
+        - direction
+        - amount
+        - amountMinor
+        - currency
+        - createdAt
+      properties:
+        id:
+          type: string
+        journalId:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+        direction:
+          type: string
+          enum:
+            - debit
+            - credit
+        amount: *a2
+        amountMinor:
+          type: integer
+        currency:
+          type: string
+        createdAt:
+          type: string
+    Statement:
+      type: object
+      properties:
+        opening: *a2
+        credits: *a2
+        debits: *a2
+        closing: *a2
+        balanced:
+          type: boolean
+        lines:
+          type: array
+          items:
+            type: object
+        simulated:
+          type: boolean
+    Beneficiary:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - nickname
+        - accountNumber
+        - currency
+        - holderName
+        - createdAt
+      properties:
+        id:
+          type: string
+        nickname:
+          type: string
+        accountNumber:
+          type: string
+        currency:
+          type: string
+        holderName:
+          type: string
+          description: Masked, e.g. "Asha V."
+        createdAt:
+          type: string
+    Quote:
+      type: object
+      additionalProperties: false
+      required:
+        - amount
+        - fee
+        - total
+        - requiresConfirmation
+      properties:
+        amount: *a4
+        fee: *a4
+        total: *a4
+        requiresConfirmation:
+          type: boolean
+    Transfer:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending_confirmation
+            - completed
+            - failed
+            - cancelled
+            - reversed
+        direction:
+          type: string
+          enum:
+            - outgoing
+            - incoming
+        amount: *a4
+        fee: *a4
+        total: *a4
+        note:
+          type: string
+          nullable: true
+        failureCode:
+          type: string
+          nullable: true
+        journalId:
+          type: string
+          nullable: true
+        reversalJournalId:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        completedAt:
+          type: string
+          nullable: true
+        simulated:
+          type: boolean
+    PaymentIntent:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - requires_confirmation
+            - processing
+            - succeeded
+            - failed
+            - canceled
+        walletId:
+          type: string
+        amount: *a4
+        refunded: *a4
+        provider:
+          type: string
+        providerIntentId:
+          type: string
+        failureReason:
+          type: string
+          nullable: true
+        settled:
+          type: boolean
+        testMode:
+          type: boolean
+    Refund:
+      type: object
+      properties:
+        id:
+          type: string
+        paymentIntentId:
+          type: string
+        amount: *a4
+        status:
+          type: string
+          enum:
+            - pending
+            - succeeded
+            - failed
+        providerRefundId:
+          type: string
+        reason:
+          type: string
+    Dispute:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - open
+            - under_review
+            - resolved_customer
+            - resolved_rejected
+        reason:
+          type: string
+        description:
+          type: string
+        transferId:
+          type: string
+          nullable: true
+        paymentIntentId:
+          type: string
+          nullable: true
+        version:
+          type: integer
+        resolutionNote:
+          type: string
+          nullable: true
+    Settlement:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - pending
+            - settled
+            - failed
+        amount: *a4
+        itemCount:
+          type: integer
+        failureReason:
+          type: string
+          nullable: true
+        journalId:
+          type: string
+          nullable: true
+    ReconciliationRun:
+      type: object
+      properties:
+        id:
+          type: string
+        clean:
+          type: boolean
+        summary:
+          type: object
+        providerTotal: *a4
+        ledgerTotal: *a4
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - kind
+              - ref
+              - details
+            properties:
+              kind:
+                type: string
+                enum:
+                  - matched
+                  - amount_mismatch
+                  - status_mismatch
+                  - missing_in_ledger
+                  - missing_at_provider
+                  - duplicate_at_provider
+              ref:
+                type: string
+              details:
+                type: object
+    LedgerInvariants:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        balanced:
+          type: boolean
+        byCurrency:
+          type: array
+          items:
+            type: object
+        balanceDrift:
+          type: array
+          items:
+            type: object
+        negativeWallets:
+          type: integer
+    Notification:
+      type: object
+      properties:
+        id:
+          type: string
+        channel:
+          type: string
+          enum:
+            - email
+            - sms
+        subject:
+          type: string
+        body:
+          type: string
+        status:
+          type: string
+          enum:
+            - queued
+            - sent
+            - failed
+    ProviderEvent:
+      type: object
+      required:
+        - id
+        - type
+        - data
+      properties:
+        id:
+          type: string
+          example: evt_123
+        type:
+          type: string
+          enum:
+            - payment_intent.succeeded
+            - payment_intent.payment_failed
+            - refund.succeeded
+            - refund.failed
+        created:
+          type: integer
+        data:
+          type: object
+          properties:
+            object:
+              type: object
+              required:
+                - id
+              properties:
+                id:
+                  type: string
+                amount:
+                  type: integer
+                currency:
+                  type: string
+                status:
+                  type: string
