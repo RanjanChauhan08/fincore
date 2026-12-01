@@ -1,4 +1,6 @@
 import { Worker, type Job } from 'bullmq';
+import { redisEnabled } from '../config/env.js';
+import { startInlineRunner } from './inline.js';
 import { logger } from '../lib/logger.js';
 import { jobsProcessed } from '../lib/metrics.js';
 import { newRedisConnection } from '../lib/redis.js';
@@ -14,6 +16,7 @@ export interface JobRunner {
 
 /** Starts the outbox dispatcher and the BullMQ workers (standalone worker, or inside the API when RUN_JOBS_IN_API=true). */
 export async function startJobRunner(): Promise<JobRunner> {
+  if (!redisEnabled) return startInlineRunner();
   const workers: { worker: Worker; connection: ReturnType<typeof newRedisConnection> }[] = [];
 
   function start(name: QueueName, handler: (job: Job) => Promise<unknown>, concurrency = 5) {

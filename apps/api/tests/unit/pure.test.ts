@@ -119,3 +119,13 @@ describe('secret injection', () => {
     expect(loadEnv({ ...rest, JWT_ACCESS_SECRET_FILE: file }).JWT_ACCESS_SECRET).toBe('file-secret-that-is-definitely-32-characters-long');
   });
 });
+
+describe('job backend configuration', () => {
+  it('inline mode needs no Redis but must run jobs in the API', () => {
+    const { REDIS_URL: _r, ...rest } = TEST_ENV;
+    const inline = loadEnv({ ...rest, JOB_BACKEND: 'inline', RUN_JOBS_IN_API: 'true' });
+    expect(inline.REDIS_URL).toBeUndefined();
+    expect(() => loadEnv({ ...rest, JOB_BACKEND: 'inline', RUN_JOBS_IN_API: 'false' })).toThrow(/RUN_JOBS_IN_API/);
+    expect(loadEnv({ ...rest }).REDIS_URL).toBe('redis://localhost:6379');
+  });
+});

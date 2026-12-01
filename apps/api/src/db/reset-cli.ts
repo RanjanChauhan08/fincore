@@ -2,7 +2,7 @@
  * Rebuilds the database from scratch: drop everything, run all migrations, load the demo seed.
  * For local development and end-to-end tests only; it refuses to run in production.
  */
-import { env } from '../config/env.js';
+import { env, redisEnabled } from '../config/env.js';
 import { migrate } from './migrate.js';
 import { pool } from './pool.js';
 import { seed } from './seed.js';
@@ -22,7 +22,7 @@ try {
 }
 await seed();
 // Old jobs would refer to rows that no longer exist.
-for (const name of Object.values(QUEUES)) await getQueue(name).obliterate({ force: true });
+if (redisEnabled) for (const name of Object.values(QUEUES)) await getQueue(name).obliterate({ force: true });
 console.log('database and job queues reset with demo data');
 await closeQueues();
 await closeRedis();

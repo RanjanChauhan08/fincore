@@ -39,11 +39,18 @@ Two supported targets. Both use HTTPS and keep the database off the public inter
 ## Option B — Render (managed, HTTPS built in)
 
 `render.yaml` is a Blueprint: New → Blueprint → this repository → Apply. It creates the web app, API, finance
-engine, Key Value (Redis) and PostgreSQL on the free plan with `ipAllowList: []` for the database and Key Value
-(private network only), generated secrets, and HTTPS on `*.onrender.com` (custom domain: add it in the web service
-settings and a CNAME). Free-plan limits: services sleep after 15 minutes (first request ~1 minute), the free database
-expires after 30 days, no worker service (the API runs the job runner: `RUN_JOBS_IN_API=true`), no managed backups —
-use `infra/backup/backup.sh` from a machine with the external connection string, or a paid plan.
+engine and PostgreSQL on the free plan, with `ipAllowList: []` for the database (private network only), generated
+secrets, and HTTPS on `*.onrender.com` (custom domain: add it in the web service settings and a CNAME).
+
+Free-plan limits and how the blueprint handles them:
+
+| Limit | Handling |
+| --- | --- |
+| No background workers | The API runs the job runner itself (`RUN_JOBS_IN_API=true`) |
+| One free Key Value per workspace | `JOB_BACKEND=inline`: no Redis at all. Jobs are claimed from the PostgreSQL outbox (`FOR UPDATE SKIP LOCKED`), retried 5× with back-off, failures recorded in `failed_jobs`; rate limits are kept in memory; `/ready` reports `redis: disabled`. Correct for one instance; for several instances use `bullmq` with a Key Value (paid plan). Tested by `tests/api/inline-mode.test.ts`. |
+| No release command | Migrations at start-up under an advisory lock (`MIGRATE_ON_START=true`) |
+| Services sleep after 15 minutes | First request takes about a minute |
+| Free Postgres expires after 30 days, no managed backups | Use `infra/backup/backup.sh` with the external connection string, or a paid plan |
 
 ## Encrypted backups and restore drills
 

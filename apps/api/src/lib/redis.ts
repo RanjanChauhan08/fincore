@@ -7,7 +7,7 @@ let client: Redis | null = null;
 /** Shared connection for commands (rate limits, publishing). BullMQ and subscribers open their own. */
 export function getRedis(): Redis {
   if (!client) {
-    client = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, connectTimeout: 2_000 });
+    client = new Redis(env.REDIS_URL!, { maxRetriesPerRequest: 2, connectTimeout: 2_000 });
     client.on('error', (err) => logger.warn({ err: err.message }, 'redis error'));
   }
   return client;
@@ -15,7 +15,7 @@ export function getRedis(): Redis {
 
 export function newRedisConnection(): Redis {
   // BullMQ requires maxRetriesPerRequest: null on its connections.
-  return new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
+  return new Redis(env.REDIS_URL!, { maxRetriesPerRequest: null });
 }
 
 export async function closeRedis() {

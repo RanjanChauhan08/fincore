@@ -1,5 +1,6 @@
 import type { Job } from 'bullmq';
 import { pool } from '../db/pool.js';
+import { redisEnabled } from '../config/env.js';
 import { getQueue, type QueueName } from './queues.js';
 
 /** Called when a job has used all its attempts. Gives operators a record and a controlled retry. */
@@ -19,6 +20,12 @@ export async function retryFailedJob(id: string) {
   );
   const row = rows[0];
   if (!row) return null;
+  if (!redisEnabled) {
+    const { runInlineJob } = await import('./inline.js');
+    await runInlineJob(row.queue, row.job_name, row.data as Record<string, unknown>);
+    await pool.query('UPDATE failed_jobs SET retried_at = now() WHERE id = $1', [id]);
+    return { queue: row.queue, newJobId: `inline-${Date.now()}` };
+  }
   const job = await getQueue(row.queue).add(row.job_name, row.data, { jobId: `${row.job_id}-retry-${Date.now()}` });
   await pool.query('UPDATE failed_jobs SET retried_at = now() WHERE id = $1', [id]);
   return { queue: row.queue, newJobId: job.id };

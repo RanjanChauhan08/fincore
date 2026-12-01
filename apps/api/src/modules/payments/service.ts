@@ -10,7 +10,9 @@ import type pg from 'pg';
 import { env } from '../../config/env.js';
 import { pool } from '../../db/pool.js';
 import { withTransaction } from '../../db/tx.js';
+import { deliverInline } from '../../jobs/inline.js';
 import { getQueue, QUEUES } from '../../jobs/queues.js';
+import { redisEnabled } from '../../config/env.js';
 import { recordAudit } from '../../lib/audit.js';
 import type { Actor } from '../../lib/context.js';
 import { sha256 } from '../../lib/crypto.js';
@@ -72,6 +74,7 @@ async function intentFor(db: Pick<pg.Pool, 'query'>, actor: Actor, id: string, l
 /** Simulated provider only: hand its webhook events to the job runner for signed, retried delivery. */
 export async function enqueueSimulatedWebhooks(events: ProviderEvent[]) {
   if (!events.length) return;
+  if (!redisEnabled) return deliverInline(events);
   await getQueue(QUEUES.provider).addBulk(
     events.map((e, i) => ({ name: 'deliver-webhook', data: { event: e }, opts: { jobId: `webhook-${e.id}-${i}` } })),
   );

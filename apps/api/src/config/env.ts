@@ -15,7 +15,13 @@ const schema = z
     APP_ENV: z.enum(['local', 'test', 'staging', 'production']).default('local'),
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().url(),
-    REDIS_URL: z.string().url().default('redis://localhost:6379'),
+    REDIS_URL: z.string().url().optional(),
+    /**
+     * bullmq (default): jobs go through Redis queues and a separate worker.
+     * inline: no Redis at all. The API runs jobs itself from the PostgreSQL outbox and keeps rate-limit
+     * counters in memory. Meant for one-instance hosting such as Render's free plan (see docs/deployment.md).
+     */
+    JOB_BACKEND: z.enum(['bullmq', 'inline']).default('bullmq'),
     JWT_ACCESS_SECRET: secret,
     SERVICE_TOKEN_SECRET: secret,
     // Accepts a bare host:port (as Render's private-network references give) and adds http://.
@@ -52,6 +58,12 @@ const schema = z
     SEED_DEMO_DATA: bool('false'),
   })
   .superRefine((v, ctx) => {
+    if (v.RUN_JOBS_IN_API === false && v.JOB_BACKEND === 'inline')
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RUN_JOBS_IN_API'],
+        message: 'must be true when JOB_BACKEND=inline (there is no separate worker)',
+      });
     if (v.PAYMENT_PROVIDER === 'stripe' && !v.STRIPE_SECRET_KEY)
       ctx.addIssue({ code: 'custom', path: ['STRIPE_SECRET_KEY'], message: 'required when PAYMENT_PROVIDER=stripe' });
   });
@@ -87,7 +99,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${problems}`);
   }
-  return parsed.data;
+  const data = parsed.data;
+  if (!data.REDIS_URL && data.JOB_BACKEND === 'bullmq') data.REDIS_URL = 'redis://localhost:6379';
+  return data;
 }
 
 export const env = loadEnv();
+
+/** False in inline mode: no Redis connection is ever opened. */
+export const redisEnabled = env.JOB_BACKEND === 'bullmq';
