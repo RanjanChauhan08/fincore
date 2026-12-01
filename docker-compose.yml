@@ -1,0 +1,121 @@
+# Local development / demo stack: copy .env.example to .env, then `docker compose up --build`.
+# Published ports (all bound to 127.0.0.1 only): web 3000, API 4000, Mailpit UI 8025.
+# Networks: "edge" for the user-facing services; "data" is internal (no route out) and is the only
+# network PostgreSQL and Redis are attached to.
+name: fincore
+
+x-api-env: &api-env
+  NODE_ENV: ${NODE_ENV:-development}
+  APP_ENV: ${APP_ENV:-local}
+  DATABASE_URL: postgres://${POSTGRES_USER:-fincore}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-fincore}
+  REDIS_URL: redis://redis:6379/0
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+  SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?set SERVICE_TOKEN_SECRET in .env}
+  PROVIDER_WEBHOOK_SECRET: ${PROVIDER_WEBHOOK_SECRET:?set PROVIDER_WEBHOOK_SECRET in .env}
+  FINANCE_ENGINE_URL: http://finance-engine:8000
+  SIM_WEBHOOK_URL: http://api:4000/api/v1/webhooks/provider
+  SMTP_URL: smtp://mailpit:1025
+  MFA_DEV_ECHO: ${MFA_DEV_ECHO:-true}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fincore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-fincore}
+    volumes: [db-data:/var/lib/postgresql/data]
+    networks: [data]
+    ports: ["127.0.0.1:${DB_HOST_PORT:-5432}:5432"] # local tools and tests only; removed in production
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"] # never drop queued jobs
+    volumes: [redis-data:/data]
+    networks: [data]
+    ports: ["127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit: # email sandbox: catches every message; nothing is delivered to real inboxes
+    image: axllent/mailpit:v1.21
+    networks: [edge]
+    ports: ["127.0.0.1:8025:8025"]
+
+  migrate:
+    build: ./apps/api
+    command: ["node", "dist/db/migrate-cli.js"]
+    environment: *api-env
+    networks: [data]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  seed:
+    build: ./apps/api
+    command: ["node", "dist/db/seed.js"]
+    environment: *api-env
+    networks: [data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: "no"
+
+  api:
+    build: ./apps/api
+    environment: *api-env
+    networks: [edge, data]
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: ./apps/api
+    command: ["node", "dist/worker.js"]
+    environment: *api-env
+    networks: [edge, data]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f worker.js >/dev/null || exit 1"]
+      interval: 30s
+    restart: unless-stopped
+
+  finance-engine:
+    build: ./services/analytics
+    environment:
+      SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET}
+    networks: [edge]
+    restart: unless-stopped
+
+  web:
+    build: ./apps/web
+    environment:
+      API_URL: http://api:4000
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      SHOW_DEMO_ACCOUNTS: ${SHOW_DEMO_ACCOUNTS:-true}
+    networks: [edge]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  data:
+    internal: true # no outbound internet; only containers on this network can reach the database
+
+volumes:
+  db-data:
+  redis-data:

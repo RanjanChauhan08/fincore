@@ -1,0 +1,76 @@
+# Render Blueprint (managed hosting with HTTPS): New -> Blueprint -> pick this repository -> Apply.
+# Free plan limits (see docs/deployment.md): services sleep after 15 minutes idle, the free Postgres
+# expires after 30 days, and there are no background workers or release commands, so the API runs
+# the job runner itself (RUN_JOBS_IN_API) and migrates at start-up (MIGRATE_ON_START).
+# Database and Key Value have ipAllowList: [] -> reachable only on Render's private network.
+
+envVarGroups:
+  - name: fincore-shared
+    envVars:
+      - key: JWT_ACCESS_SECRET # API signs tokens; web app verifies the role claim
+        generateValue: true
+      - key: SERVICE_TOKEN_SECRET # API <-> finance engine
+        generateValue: true
+
+services:
+  - type: web
+    name: fincore-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: fincore-shared
+      - { key: NODE_ENV, value: production }
+      - { key: APP_ENV, value: staging }
+      - key: DATABASE_URL
+        fromDatabase: { name: fincore-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: fincore-redis, property: connectionString }
+      - key: FINANCE_ENGINE_URL
+        fromService: { type: web, name: fincore-finance-engine, envVarKey: RENDER_EXTERNAL_URL }
+      - key: PROVIDER_WEBHOOK_SECRET
+        generateValue: true
+      - { key: SIM_WEBHOOK_URL, value: "http://127.0.0.1:10000/api/v1/webhooks/provider" } # Render sets PORT=10000
+      - { key: RUN_JOBS_IN_API, value: "true" }
+      - { key: MIGRATE_ON_START, value: "true" }
+      - { key: SEED_DEMO_DATA, value: "true" } # synthetic demo accounts for the review
+      - { key: MFA_DEV_ECHO, value: "true" } # simulation aid: one-time codes shown on screen
+      - { key: LOG_LEVEL, value: info }
+
+  - type: web
+    name: fincore-web
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/web/Dockerfile
+    dockerContext: ./apps/web
+    healthCheckPath: /login
+    envVars:
+      - fromGroup: fincore-shared
+      - key: API_URL
+        fromService: { type: web, name: fincore-api, envVarKey: RENDER_EXTERNAL_URL }
+      - { key: SHOW_DEMO_ACCOUNTS, value: "true" }
+
+  - type: web
+    name: fincore-finance-engine
+    runtime: docker
+    plan: free
+    dockerfilePath: ./services/analytics/Dockerfile
+    dockerContext: ./services/analytics
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: fincore-shared
+
+  - type: keyvalue
+    name: fincore-redis
+    plan: free
+    maxmemoryPolicy: noeviction # queued jobs must never be evicted
+    ipAllowList: []
+
+databases:
+  - name: fincore-db
+    plan: free
+    databaseName: fincore
+    user: fincore
+    ipAllowList: []
