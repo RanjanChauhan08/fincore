@@ -38,8 +38,8 @@ Two supported targets. Both use HTTPS and keep the database off the public inter
 
 ## Option B — Render (managed, HTTPS built in)
 
-`render.yaml` is a Blueprint: New → Blueprint → this repository → Apply. It creates the web app, API, finance
-engine and PostgreSQL on the free plan, with `ipAllowList: []` for the database (private network only), generated
+`render.yaml` is a Blueprint: New → Blueprint → this repository → Apply. It creates the web app, API and finance
+engine on the free plan and puts FinCore's database on the workspace's existing private Postgres server, with generated
 secrets, and HTTPS on `*.onrender.com` (custom domain: add it in the web service settings and a CNAME).
 
 Free-plan limits and how the blueprint handles them:
@@ -50,6 +50,7 @@ Free-plan limits and how the blueprint handles them:
 | One free Key Value per workspace | `JOB_BACKEND=inline`: no Redis at all. Jobs are claimed from the PostgreSQL outbox (`FOR UPDATE SKIP LOCKED`), retried 5× with back-off, failures recorded in `failed_jobs`; rate limits are kept in memory; `/ready` reports `redis: disabled`. Correct for one instance; for several instances use `bullmq` with a Key Value (paid plan). Tested by `tests/api/inline-mode.test.ts`. |
 | No release command | Migrations at start-up under an advisory lock (`MIGRATE_ON_START=true`) |
 | Services sleep after 15 minutes | First request takes about a minute |
+| One free Postgres per workspace (already used by WorkSphere) | FinCore uses its own database `fincore` on the same server: `SHARED_PG_*` come from `worksphere-db` via `fromDatabase`, and the API creates the database on first start (`src/db/ensure-database.ts`). Data, tables and migrations stay separate. |
 | Free Postgres expires after 30 days, no managed backups | Use `infra/backup/backup.sh` with the external connection string, or a paid plan |
 
 ## Encrypted backups and restore drills

@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { pool } from './db/pool.js';
+import { ensureDatabase } from './db/ensure-database.js';
 import { migrate } from './db/migrate.js';
 import { seed } from './db/seed.js';
 import { closeQueues } from './jobs/queues.js';
@@ -10,6 +11,7 @@ import { closeRedis } from './lib/redis.js';
 
 // Hosts without a release step can migrate and seed at startup. The migration runner holds an
 // advisory lock, so several instances starting together are safe.
+if (env.DATABASE_ADMIN_URL) await ensureDatabase(env.DATABASE_URL, env.DATABASE_ADMIN_URL);
 if (env.MIGRATE_ON_START) {
   const client = await pool.connect();
   try {

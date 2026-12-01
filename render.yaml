@@ -3,7 +3,8 @@
 # expires after 30 days, there are no background workers or release commands, and a workspace may have
 # only ONE free Key Value. So the API runs jobs itself straight from the PostgreSQL outbox without Redis
 # (JOB_BACKEND=inline, RUN_JOBS_IN_API=true) and migrates at start-up (MIGRATE_ON_START).
-# The database has ipAllowList: [] -> reachable only on Render's private network.
+# Database: the workspace's one free Postgres server (WorkSphere's, private network only) hosts a separate
+# "fincore" database; see the SHARED_PG_* variables below and docs/deployment.md.
 
 envVarGroups:
   - name: fincore-shared
@@ -25,8 +26,21 @@ services:
       - fromGroup: fincore-shared
       - { key: NODE_ENV, value: production }
       - { key: APP_ENV, value: staging }
-      - key: DATABASE_URL
-        fromDatabase: { name: fincore-db, property: connectionString }
+      # Free plan allows one Postgres per workspace, already used by WorkSphere (worksphere-db). FinCore
+      # gets its OWN database ("fincore") on that server: the API creates it on first start and migrates it.
+      # Credentials are passed by Render; nobody copies a password. On a paid plan, define a fincore-db
+      # database below and use DATABASE_URL fromDatabase instead.
+      - key: SHARED_PG_HOST
+        fromDatabase: { name: worksphere-db, property: host }
+      - key: SHARED_PG_PORT
+        fromDatabase: { name: worksphere-db, property: port }
+      - key: SHARED_PG_USER
+        fromDatabase: { name: worksphere-db, property: user }
+      - key: SHARED_PG_PASSWORD
+        fromDatabase: { name: worksphere-db, property: password }
+      - key: SHARED_PG_DATABASE
+        fromDatabase: { name: worksphere-db, property: database }
+      - { key: DATABASE_NAME, value: fincore }
       - { key: JOB_BACKEND, value: inline } # no Redis on the free plan; use bullmq + a Key Value on paid plans
       - key: FINANCE_ENGINE_URL
         fromService: { type: web, name: fincore-finance-engine, envVarKey: RENDER_EXTERNAL_URL }
@@ -61,10 +75,3 @@ services:
     healthCheckPath: /health
     envVars:
       - fromGroup: fincore-shared
-
-databases:
-  - name: fincore-db
-    plan: free
-    databaseName: fincore
-    user: fincore
-    ipAllowList: []

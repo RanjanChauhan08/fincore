@@ -15,6 +15,11 @@ const schema = z
     APP_ENV: z.enum(['local', 'test', 'staging', 'production']).default('local'),
     PORT: z.coerce.number().int().positive().default(4000),
     DATABASE_URL: z.string().url(),
+    /**
+     * Connection to an existing database on the same server, used only to CREATE the FinCore database
+     * when it does not exist yet (shared-server hosting; see withSharedServer below).
+     */
+    DATABASE_ADMIN_URL: z.string().url().optional(),
     REDIS_URL: z.string().url().optional(),
     /**
      * bullmq (default): jobs go through Redis queues and a separate worker.
@@ -92,9 +97,30 @@ function withFileSecrets(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+/**
+ * Shared PostgreSQL server: when DATABASE_URL is not set but SHARED_PG_* are (Render passes them from
+ * another app's database with fromDatabase, so no password is copied by hand), FinCore uses its OWN
+ * database (DATABASE_NAME, default "fincore") on that server. Separate database = separate tables,
+ * migrations and data from the other app.
+ */
+function withSharedServer(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const {
+    SHARED_PG_HOST: host,
+    SHARED_PG_PORT: port = '5432',
+    SHARED_PG_USER: user,
+    SHARED_PG_PASSWORD: password,
+    SHARED_PG_DATABASE: adminDb,
+  } = source;
+  if (source.DATABASE_URL || !host || !user || !password || !adminDb) return source;
+  const name = source.DATABASE_NAME ?? 'fincore';
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name)) throw new Error('Invalid configuration: DATABASE_NAME must be a plain lowercase identifier');
+  const base = `postgres://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}`;
+  return { ...source, DATABASE_URL: `${base}/${name}`, DATABASE_ADMIN_URL: `${base}/${encodeURIComponent(adminDb)}` };
+}
+
 /** Fails fast at startup with a readable list of bad settings (never prints their values). */
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = schema.safeParse(withFileSecrets(source));
+  const parsed = schema.safeParse(withSharedServer(withFileSecrets(source)));
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${problems}`);

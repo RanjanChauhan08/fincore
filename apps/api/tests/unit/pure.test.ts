@@ -129,3 +129,44 @@ describe('job backend configuration', () => {
     expect(loadEnv({ ...rest }).REDIS_URL).toBe('redis://localhost:6379');
   });
 });
+
+describe('shared PostgreSQL server', () => {
+  it('builds a separate FinCore database URL from SHARED_PG_* without anyone copying the password', () => {
+    const { DATABASE_URL: _d, ...rest } = TEST_ENV;
+    const e = loadEnv({
+      ...rest,
+      SHARED_PG_HOST: 'dpg-123',
+      SHARED_PG_PORT: '5432',
+      SHARED_PG_USER: 'ws',
+      SHARED_PG_PASSWORD: 'p@ss/w:rd',
+      SHARED_PG_DATABASE: 'worksphere',
+    });
+    expect(e.DATABASE_URL).toBe('postgres://ws:p%40ss%2Fw%3Ard@dpg-123:5432/fincore');
+    expect(e.DATABASE_ADMIN_URL).toBe('postgres://ws:p%40ss%2Fw%3Ard@dpg-123:5432/worksphere');
+    expect(() =>
+      loadEnv({
+        ...rest,
+        SHARED_PG_HOST: 'h',
+        SHARED_PG_USER: 'u',
+        SHARED_PG_PASSWORD: 'p',
+        SHARED_PG_DATABASE: 'd',
+        DATABASE_NAME: 'bad;name',
+      }),
+    ).toThrow(/DATABASE_NAME/);
+    expect(loadEnv({ ...TEST_ENV }).DATABASE_ADMIN_URL).toBeUndefined();
+  });
+
+  it('creates the application database once, then does nothing', async () => {
+    const { ensureDatabase } = await import('../../src/db/ensure-database.js');
+    const admin = TEST_ENV.DATABASE_URL;
+    const name = `fincore_ensure_${Date.now().toString(36)}`;
+    const target = admin.replace(/\/[^/]+$/, `/${name}`);
+    expect(await ensureDatabase(target, admin)).toBe(true);
+    expect(await ensureDatabase(target, admin)).toBe(false);
+    const pg = (await import('pg')).default;
+    const c = new pg.Client({ connectionString: admin });
+    await c.connect();
+    await c.query(`DROP DATABASE "${name}"`);
+    await c.end();
+  });
+});
