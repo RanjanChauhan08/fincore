@@ -34,7 +34,7 @@ jobs:
       PYTHON: python
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/api/package-lock.json }
       - uses: actions/setup-python@v5 # the API integration tests start the real finance engine
         with: { python-version: "3.13" }
@@ -55,7 +55,7 @@ jobs:
     defaults: { run: { working-directory: apps/web } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: apps/web/package-lock.json }
       - run: npm ci
       - run: npm run lint
@@ -106,7 +106,7 @@ jobs:
     env: { PYTHON: python }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
@@ -131,7 +131,7 @@ jobs:
       - name: Secret scan (gitleaks, full history)
         uses: gitleaks/gitleaks-action@v2
         env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - name: npm audit (production dependencies, high and above fail the build)
         run: |
