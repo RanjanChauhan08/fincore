@@ -1,0 +1,10 @@
+Meera's wallet FC1000000004: 5000.00 INR (simulated)
+
+PASS  1. provider delivered the success webhook twice; wallet credited exactly once  (balance 500000 -> 600000)
+PASS  2. 10 concurrent 1,000.00 transfers from a 6000.00 balance  (6 succeeded, 4 refused INSUFFICIENT_FUNDS, balance now 0.00)
+PASS  3. 5 concurrent retries with one Idempotency-Key  (all got the same recorded outcome)
+PASS  4. failed payout wrote no ledger entry; the retry settled the same payments  (failed: bank_account_restricted (simulated); then settled 76000.00)
+PASS  5. reversal posts a mirror journal once; a second reversal is refused  (second attempt: ALREADY_REVERSED)
+PASS  6. ledger balanced: debits = credits per currency, no balance drift, no negative wallet  (INR 16050750=16050750, USD 50000=50000)
+
+All capstone checks passed.

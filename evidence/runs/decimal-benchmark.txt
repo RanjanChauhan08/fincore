@@ -1,0 +1,3 @@
+correctness: 1,000,000 x 0.10 -> float 100000.00000133288 (drift 0.0000013329), Decimal 100000.00
+performance: 100,000 fee calculations in 0.49s (203,694/s)
+performance: reconciled 50,000 + 50,000 records in 0.33s, clean=True

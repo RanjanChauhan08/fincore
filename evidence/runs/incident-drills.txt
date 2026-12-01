@@ -1,0 +1,25 @@
+
+=== INC-1 duplicate payment events ===
+[2026-12-01T15:45:24.922Z] +0.3s  Ravi's balance 21500.00. Provider is told to deliver the success webhook twice.
+[2026-12-01T15:45:26.258Z] +1.7s  intent 6e12013b-407d-4ab9-a260-ad0fff85c4e0 status=succeeded; balance now 21750.00 (credited once: +250.00)
+[2026-12-01T15:45:26.263Z] +1.7s  metrics: fincore_webhook_events_total{outcome="applied"} 2 | fincore_webhook_events_total{outcome="duplicate"} 2
+
+=== INC-2 provider reports a different amount than we charged ===
+[2026-12-01T15:45:32.401Z] +7.8s  intent 1d815cc6-1fa0-4a69-8535-2b1f83b41437 stays processing; balance 21750.00 -> 21750.00 (NOT credited)
+[2026-12-01T15:45:32.407Z] +7.8s  alert raised: Provider reported 4000.01 INR for a 400.00 INR payment. Not credited; needs review.
+[2026-12-01T15:45:32.467Z] +7.9s  reconciliation run b11d4f83-fb5c-45cb-b277-718dc1663c02: clean=false summary={"matched":5,"status_mismatch":1}
+
+=== INC-3 attempt to write an unbalanced journal directly to the database ===
+[2026-12-01T15:45:32.481Z] +7.9s  one-sided credit of 1,000.00 inserted inside a transaction; committing...
+[2026-12-01T15:45:32.482Z] +7.9s  COMMIT rejected by the database: journal 20118554-96e7-4b99-b3f8-8932ea09a957 is unbalanced (debits 0, credits 100000, entries 1, currencies 1)
+[2026-12-01T15:45:32.483Z] +7.9s  editing an existing entry rejected: ledger_entries is append-only: UPDATE is not allowed
+[2026-12-01T15:45:32.499Z] +7.9s  trial balance invariants ok=true; balance unchanged 21750.00
+
+=== INC-5 suspicious activity: structuring just below the confirmation threshold ===
+[2026-12-01T15:45:32.649Z] +8.0s  transfer of 9,800.00 -> 201 completed
+[2026-12-01T15:45:32.673Z] +8.1s  transfer of 9,800.00 -> 201 completed
+[2026-12-01T15:45:32.687Z] +8.1s  transfer of 9,800.00 -> 201 completed
+[2026-12-01T15:45:32.702Z] +8.1s  risk scan evaluated 16 transactions, 2 new alerts
+[2026-12-01T15:45:32.711Z] +8.1s  alert: [high] 3 transfers just below the 10000.00 confirmation threshold.
+[2026-12-01T15:45:32.722Z] +8.1s  analyst escalated the alert -> escalated. No automatic block: a human decides.
+[2026-12-01T15:45:32.722Z] +8.1s  done

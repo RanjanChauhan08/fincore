@@ -1,0 +1,21 @@
+== restore drill 2026-12-01T15:43:36Z on database fincore
+{"event":"backup_complete","file":"fincore-20261201T154336Z.dump.enc","bytes":93856,"encrypted":true}
+== the backup is not readable without the key
+ok: file starts with OpenSSL salt header, not PGDMP
+ok: wrong key is rejected
+== restore into fincore_restore_check
+/tmp/bk/fincore-20261201T154336Z.dump.enc: OK
+NOTICE:  database "fincore_restore_check" does not exist, skipping
+migrations=4
+users=7
+wallets=4
+journals=14
+entries=29
+audit_events=23
+ledger_balanced=true
+Restore into fincore_restore_check verified. To switch over: stop api/worker, rename databases, start them again.
+== live vs restored
+ok   SELECT count(*) FROM ledger_entries -> 29
+ok   SELECT count(*) FROM transfers -> 12
+ok   SELECT coalesce(sum(balance_minor),0) FROM ledger_accounts WHERE kind='customer_wallet' -> 7649250
+== drill passed in 1s (RTO for this data size); RPO = time since the last scheduled backup (24 h max)

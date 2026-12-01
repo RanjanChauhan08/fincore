@@ -1,0 +1,11 @@
+
+=== INC-4 finance engine slow/unavailable: operations report latency ===
+[2026-12-01T15:45:40.200Z] +0.7s  report status 200 in 295 ms; last24h={"unavailable":true}; ledger ok=true
+[2026-12-01T15:45:40.580Z] +1.1s  risk scan -> 503 FINANCE_ENGINE_UNAVAILABLE in 380 ms (fails fast with a clear error; nothing changed)
+[2026-12-01T15:45:40.590Z] +1.1s  customer transfer list unaffected: 200 in 8 ms
+[2026-12-01T15:45:40.590Z] +1.1s  done
+--- after restarting the finance engine (recovery) ---
+[2026-12-01T15:46:05.979Z] +0.4s  report status 200 in 16 ms; last24h={"counts":{"transfer_out":9,"topup":6},"volume":{"transfer_out":{"INR":"35900.00"},"topup":{"USD":"500.00","INR":"76250.00"}},"hourly":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15],"total":15}; ledger ok=true
+[2026-12-01T15:46:05.993Z] +0.4s  risk scan -> 200  in 13 ms (fails fast with a clear error; nothing changed)
+[2026-12-01T15:46:06.002Z] +0.4s  customer transfer list unaffected: 200 in 9 ms
+[2026-12-01T15:46:06.002Z] +0.4s  done
