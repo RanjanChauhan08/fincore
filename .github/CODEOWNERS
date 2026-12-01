@@ -1,0 +1,14 @@
+# Reviews are requested automatically; branch protection requires an approval from the owners.
+# Replace @your-github-username with real accounts (a second reviewer for money-moving code).
+*                                         @your-github-username
+# Ledger, money movement and calculation logic: two-person review
+/apps/api/src/lib/ledger.ts               @your-github-username
+/apps/api/src/lib/money.ts                @your-github-username
+/apps/api/src/modules/transfers/          @your-github-username
+/apps/api/src/modules/payments/           @your-github-username
+/apps/api/src/modules/webhooks/           @your-github-username
+/services/analytics/app/                  @your-github-username
+/fixtures/fee-vectors.json                @your-github-username
+# Schema changes need a migration review
+/apps/api/src/db/migrations/              @your-github-username
+/.github/workflows/                       @your-github-username
